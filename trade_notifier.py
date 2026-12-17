@@ -417,10 +417,8 @@ async def _fetch_positions_map(exchange) -> Dict[str, dict]:
     result: Dict[str, dict] = {}
     now_ms = int(time.time() * 1000)
 
-    try:
-        positions = await asyncio.to_thread(exchange.fetch_positions)
-    except Exception:
-        return result
+    from position_api import fetch_positions
+    positions = await asyncio.to_thread(fetch_positions, exchange, allow_cached=True)
 
     for pos in positions or []:
         symbol = pos.get("symbol")

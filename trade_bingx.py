@@ -3581,101 +3581,116 @@ def _format_s1_shadow_close(trade: dict, summary: dict) -> str:
     )
 
 
-async def shadow_s2_watcher():
+async def shadow_s2_watcher(get_price):
+    try:
+        for position in SHADOW_S2.open_positions():
+            symbol = await resolve_symbol(position["base"])
+            if not symbol:
+                continue
+            price = await get_price(symbol)
+            if price <= 0:
+                continue
+            trade = SHADOW_S2.observe(position["signal_key"], price)
+            if trade:
+                log(
+                    "INFO",
+                    f"S2 SHADOW CLOSE {position['base']} status={trade['status']} "
+                    f"net={trade['pnl_balance']:+.4f}; PNL chat suppressed",
+                )
+    except Exception as exc:
+        log("ERROR", f"S2 shadow watcher error: {exc}")
+
+
+
+async def shadow_s1_watcher(get_price):
+    try:
+        for position in SHADOW_S1.open_positions():
+            symbol = await resolve_symbol(position["base"])
+            if not symbol:
+                continue
+            price = await get_price(symbol)
+            if price <= 0:
+                continue
+            trade = SHADOW_S1.observe(position["signal_key"], price)
+            if trade:
+                log(
+                    "INFO",
+                    f"S1 SHADOW CLOSE {position['base']} status={trade['status']} "
+                    f"net={trade['pnl_balance']:+.4f}; PNL chat suppressed",
+                )
+    except Exception as exc:
+        log("ERROR", f"S1 shadow watcher error: {exc}")
+
+
+
+async def shadow_swing_probability_watcher(get_price):
+    try:
+        for position in SHADOW_SWING_PROBABILITY.open_positions():
+            symbol = await resolve_symbol(position["base"])
+            if not symbol:
+                continue
+            price = await get_price(symbol)
+            if price <= 0:
+                continue
+            trade = SHADOW_SWING_PROBABILITY.observe(position["signal_key"], price)
+            if trade:
+                summary = SHADOW_SWING_PROBABILITY.summary()
+                log(
+                    "INFO",
+                    f"SWING PROBABILITY SHADOW CLOSE {position['base']} "
+                    f"status={trade['status']} net={trade['pnl_balance']:+.4f} "
+                    f"total={summary['trades']} WR={summary['win_rate_pct'] or 0:.2f}% "
+                    f"balance={summary['balance']:.2f}; PNL chat suppressed",
+                )
+    except Exception as exc:
+        log("ERROR", f"SWING probability shadow watcher error: {exc}")
+
+
+
+async def shadow_legacy_watcher(get_price):
+    try:
+        for position in SHADOW_LEGACY.open_positions():
+            symbol = await resolve_symbol(position["base"])
+            if not symbol:
+                continue
+            price = await get_price(symbol)
+            if price <= 0:
+                continue
+            trade = SHADOW_LEGACY.observe(position["signal_key"], price)
+            if trade:
+                summary = SHADOW_LEGACY.summary()
+                log(
+                    "INFO",
+                    f"LEGACY SHADOW CLOSE {position['base']} rule={position['strategy']} "
+                    f"status={trade['status']} net={trade['pnl_balance']:+.4f} "
+                    f"total={summary['trades']} WR={summary['win_rate_pct'] or 0:.2f}% "
+                    f"balance={summary['balance']:.2f}; PNL chat suppressed",
+                )
+    except Exception as exc:
+        log("ERROR", f"legacy shadow watcher error: {exc}")
+
+
+
+async def shared_shadow_watcher():
     while True:
-        try:
-            for position in SHADOW_S2.open_positions():
-                symbol = await resolve_symbol(position["base"])
-                if not symbol:
-                    continue
-                ticker = await asyncio.to_thread(exchange.fetch_ticker, symbol)
-                price = float(ticker.get("last") or ticker.get("close") or 0)
-                if price <= 0:
-                    continue
-                trade = SHADOW_S2.observe(position["signal_key"], price)
-                if trade:
-                    log(
-                        "INFO",
-                        f"S2 SHADOW CLOSE {position['base']} status={trade['status']} "
-                        f"net={trade['pnl_balance']:+.4f}; PNL chat suppressed",
-                    )
-        except Exception as exc:
-            log("ERROR", f"S2 shadow watcher error: {exc}")
-        await asyncio.sleep(SHADOW_S2_WATCH_SEC)
+        # Cache only within this pass; concurrent books share the same request.
+        prices = {}
 
+        async def fetch_price(symbol):
+            ticker = await asyncio.to_thread(exchange.fetch_ticker, symbol)
+            return float(ticker.get("last") or ticker.get("close") or 0)
 
-async def shadow_s1_watcher():
-    while True:
-        try:
-            for position in SHADOW_S1.open_positions():
-                symbol = await resolve_symbol(position["base"])
-                if not symbol:
-                    continue
-                ticker = await asyncio.to_thread(exchange.fetch_ticker, symbol)
-                price = float(ticker.get("last") or ticker.get("close") or 0)
-                if price <= 0:
-                    continue
-                trade = SHADOW_S1.observe(position["signal_key"], price)
-                if trade:
-                    log(
-                        "INFO",
-                        f"S1 SHADOW CLOSE {position['base']} status={trade['status']} "
-                        f"net={trade['pnl_balance']:+.4f}; PNL chat suppressed",
-                    )
-        except Exception as exc:
-            log("ERROR", f"S1 shadow watcher error: {exc}")
-        await asyncio.sleep(SHADOW_S2_WATCH_SEC)
+        async def get_price(symbol):
+            if symbol not in prices:
+                prices[symbol] = asyncio.create_task(fetch_price(symbol))
+            return await prices[symbol]
 
-
-async def shadow_swing_probability_watcher():
-    while True:
-        try:
-            for position in SHADOW_SWING_PROBABILITY.open_positions():
-                symbol = await resolve_symbol(position["base"])
-                if not symbol:
-                    continue
-                ticker = await asyncio.to_thread(exchange.fetch_ticker, symbol)
-                price = float(ticker.get("last") or ticker.get("close") or 0)
-                if price <= 0:
-                    continue
-                trade = SHADOW_SWING_PROBABILITY.observe(position["signal_key"], price)
-                if trade:
-                    summary = SHADOW_SWING_PROBABILITY.summary()
-                    log(
-                        "INFO",
-                        f"SWING PROBABILITY SHADOW CLOSE {position['base']} "
-                        f"status={trade['status']} net={trade['pnl_balance']:+.4f} "
-                        f"total={summary['trades']} WR={summary['win_rate_pct'] or 0:.2f}% "
-                        f"balance={summary['balance']:.2f}; PNL chat suppressed",
-                    )
-        except Exception as exc:
-            log("ERROR", f"SWING probability shadow watcher error: {exc}")
-        await asyncio.sleep(SHADOW_S2_WATCH_SEC)
-
-
-async def shadow_legacy_watcher():
-    while True:
-        try:
-            for position in SHADOW_LEGACY.open_positions():
-                symbol = await resolve_symbol(position["base"])
-                if not symbol:
-                    continue
-                ticker = await asyncio.to_thread(exchange.fetch_ticker, symbol)
-                price = float(ticker.get("last") or ticker.get("close") or 0)
-                if price <= 0:
-                    continue
-                trade = SHADOW_LEGACY.observe(position["signal_key"], price)
-                if trade:
-                    summary = SHADOW_LEGACY.summary()
-                    log(
-                        "INFO",
-                        f"LEGACY SHADOW CLOSE {position['base']} rule={position['strategy']} "
-                        f"status={trade['status']} net={trade['pnl_balance']:+.4f} "
-                        f"total={summary['trades']} WR={summary['win_rate_pct'] or 0:.2f}% "
-                        f"balance={summary['balance']:.2f}; PNL chat suppressed",
-                    )
-        except Exception as exc:
-            log("ERROR", f"legacy shadow watcher error: {exc}")
+        await asyncio.gather(
+            shadow_s2_watcher(get_price),
+            shadow_s1_watcher(get_price),
+            shadow_swing_probability_watcher(get_price),
+            shadow_legacy_watcher(get_price),
+        )
         await asyncio.sleep(SHADOW_S2_WATCH_SEC)
 
 
@@ -4960,10 +4975,10 @@ async def main():
 
         asyncio.create_task(swing_exit_watcher_loop())
         asyncio.create_task(execution_reconcile_loop())
-        asyncio.create_task(shadow_legacy_watcher())
-        asyncio.create_task(shadow_s1_watcher())
-        asyncio.create_task(shadow_s2_watcher())
-        asyncio.create_task(shadow_swing_probability_watcher())
+
+
+        asyncio.create_task(shared_shadow_watcher())
+
 
         log(
             "INFO",

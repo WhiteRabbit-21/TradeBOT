@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 from typing import Optional, Any
+from position_api import fetch_positions as fetch_all_positions
 from trade_notifier import pnl_watcher, build_pnl_statistics_payload
 from asset_universe import classify_non_crypto_asset
 from trade_rules import (
@@ -393,7 +394,7 @@ def bind_signal_to_position(
 
 
 def _live_positions_snapshot_sync() -> dict[str, dict]:
-    positions = exchange.fetch_positions()
+    positions = fetch_all_positions(exchange)
     result = {}
     for pos in positions or []:
         symbol = str(pos.get("symbol") or (pos.get("info") or {}).get("symbol") or "")
